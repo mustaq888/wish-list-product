@@ -26,7 +26,7 @@ SECRET_KEY = '1zyzw5$79t&4*t+gijq@iem#9rgo69@^q&j!^id%r(^^j!r-ej'
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"]
 
 
 # Application definition

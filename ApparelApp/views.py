@@ -1,416 +1,280 @@
-from django.shortcuts import render
-from django.template import RequestContext
-from django.contrib import messages
-import pymysql
-from django.http import HttpResponse
-from django.core.files.storage import FileSystemStorage
-import datetime
+from decimal import Decimal
+from pathlib import Path
 
-global username, types, style, brand
-cart = []
+from django.conf import settings
+from django.shortcuts import render
+from django.utils import timezone
+
+from .models import AddProduct as Product
+from .models import CustomerOrder, Feedback as FeedbackEntry, Register as UserRegister
+
+
+def _get_username(request):
+    return request.session.get("username", "")
+
+
+def _get_cart(request):
+    return request.session.setdefault("cart", [])
+
+
+def _set_cart(request, cart):
+    request.session["cart"] = cart
+    request.session.modified = True
+
+
+def _catalogue_html(products):
+    output = ""
+    output += '<table border=1 align=center width=100%><tr><th>Product ID</th><th>Product Name</th><th>Product Type</th>'
+    output += '<th>Product Style</th><th>Product Brand</th>'
+    output += '<th>Cost</th><th>Description</th>'
+    output += '<th>Image</th><th>Add To Cart</th><th>View Cart</th></tr>'
+    for product in products:
+        output += (
+            "<tr>"
+            f'<td><font size="" color="black">{product.productid}</td>'
+            f'<td><font size="" color="black">{product.productname}</td>'
+            f'<td><font size="" color="black">{product.product_type}</td>'
+            f'<td><font size="" color="black">{product.product_style}</td>'
+            f'<td><font size="" color="black">{product.product_brand}</td>'
+            f'<td><font size="" color="black">{product.cost}</td>'
+            f'<td><font size="" color="black">{product.description}</td>'
+            f'<td><img src=/static/products/{product.image} width=200 height=200></img></td>'
+            f'<td><a href=\'AddCart?pid={product.productid}\'><font size="" color="black">Click Here</a></td>'
+            f'<td><a href=\'ViewCart?pid={product.productid}\'><font size="" color="black">Click Here</a></td>'
+            "</tr>"
+        )
+    output += "</table><br><br/><br/>"
+    return output
+
+
+def _save_product_image(uploaded_file, product_id):
+    suffix = Path(uploaded_file.name).suffix or ".png"
+    filename = f"{product_id}{suffix}"
+    products_dir = Path(settings.BASE_DIR) / "ApparelApp" / "static" / "products"
+    products_dir.mkdir(parents=True, exist_ok=True)
+    with open(products_dir / filename, "wb+") as destination:
+        for chunk in uploaded_file.chunks():
+            destination.write(chunk)
+    return filename
 
 def TrackOrder(request):
-    if request.method == 'GET':
-        global username
-        output = ''
-        output+='<table border=1 align=center width=100%><tr><th>Purchaser Name</th><th>Product ID</th><th>Order Date</th><th>Purchaser Details</th>'
-        output+='<th>Product Details</th><th>Amount</th><th>Card No</th></tr>'
-        con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-        with con:
-            cur = con.cursor()
-            cur.execute("select * FROM customer_order")
-            rows = cur.fetchall()
-            output+='<tr>'
-            for row in rows:
-                if row[0] == username:
-                    output+='<td><font size="" color="black">'+row[0]+'</td><td><font size="" color="black">'+row[1]+'</td><td><font size="" color="black">'+str(row[2])+'</td><td><font size="" color="black">'+row[3]+'</td><td><font size="" color="black">'+row[4]+'</td>'
-                    output+='<td><font size="" color="black">'+str(row[5])+'</td><td><font size="" color="black">'+str(row[6])+'</td></tr>'
-        output +='</table><br><br/>'               
-        context= {'data':output}
-        return render(request, 'ProductList.html', context)
+    username = _get_username(request)
+    orders = CustomerOrder.objects.filter(purchaser_name=username).order_by("-purchase_date")
+    output = ""
+    output += '<table border=1 align=center width=100%><tr><th>Purchaser Name</th><th>Product ID</th><th>Order Date</th><th>Purchaser Details</th>'
+    output += "<th>Product Details</th><th>Amount</th><th>Card No</th></tr>"
+    for order in orders:
+        output += (
+            "<tr>"
+            f'<td><font size="" color="black">{order.purchaser_name}</td>'
+            f'<td><font size="" color="black">{order.product_id}</td>'
+            f'<td><font size="" color="black">{order.purchase_date}</td>'
+            f'<td><font size="" color="black">{order.purchaser_details}</td>'
+            f'<td><font size="" color="black">{order.product_details}</td>'
+            f'<td><font size="" color="black">{order.amount}</td>'
+            f'<td><font size="" color="black">{order.card_no}</td></tr>'
+        )
+    output += "</table><br><br/>"
+    return render(request, "ProductList.html", {"data": output})
 
 def ViewFeedback(request):
-    if request.method == 'GET':
-        output = ''
-        output+='<table border=1 align=center width=100%><tr><th><font size="3" color="black">Username</th><th><font size="3" color="black">Feedback</th><th><font size="3" color="black">Feedback Date</th></tr>'
-        con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-        with con:
-            cur = con.cursor()
-            cur.execute("select * FROM feedback")
-            rows = cur.fetchall()
-            output+='<tr>'
-            for row in rows:
-                name = row[0]
-                feedback = row[1]
-                date = row[2]
-                output+='<td><font size="3" color="black">'+name+'</td><td><font size="3" color="black">'+feedback+'</td><td><font size="3" color="black">'+str(date)+'</td></tr>'
-        output +='</table><br><br/>'       
-        context= {'data':output}
-        return render(request, 'ViewOrders.html', context)
+    entries = FeedbackEntry.objects.all().order_by("-feedback_date")
+    output = ""
+    output += '<table border=1 align=center width=100%><tr><th><font size="3" color="black">Username</th><th><font size="3" color="black">Feedback</th><th><font size="3" color="black">Feedback Date</th></tr>'
+    for entry in entries:
+        output += (
+            "<tr>"
+            f'<td><font size="3" color="black">{entry.username}</td>'
+            f'<td><font size="3" color="black">{entry.feedback}</td>'
+            f'<td><font size="3" color="black">{entry.feedback_date}</td></tr>'
+        )
+    output += "</table><br><br/>"
+    return render(request, "ViewOrders.html", {"data": output})
 
 def FeedbackAction(request):
-    if request.method == 'POST':
-        global username
-        feedback = request.POST.get('t1', False)
-        now = datetime.datetime.now()
-        current_time = now.strftime("%Y-%m-%d %H:%M:%S")
-        db_connection = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-        db_cursor = db_connection.cursor()
-        student_sql_query = "INSERT INTO feedback(username, feedback, feedback_date) VALUES('"+username+"','"+feedback+"','"+str(current_time)+"')"
-        db_cursor.execute(student_sql_query)
-        db_connection.commit()
-        print(db_cursor.rowcount, "Record Inserted")
-        if db_cursor.rowcount == 1:
-            context= {'data':'Your feedback sent to admin for review'}
-            return render(request, 'Feedback.html', context)
-        else:
-            context= {'data':'Error in accepting feedback'}
-            return render(request, 'Feedback.html', context)
+    FeedbackEntry.objects.create(
+        username=_get_username(request),
+        feedback=request.POST.get("t1", ""),
+        feedback_date=timezone.now(),
+    )
+    return render(request, "Feedback.html", {"data": "Your feedback sent to admin for review"})
         
 def Feedback(request):
-    if request.method == 'GET':
-       return render(request, 'Feedback.html', {})
+    return render(request, "Feedback.html", {})
 
 def index(request):
-    if request.method == 'GET':
-       return render(request, 'index.html', {})
+    return render(request, "index.html", {})
 
 def Login(request):
-    if request.method == 'GET':
-       return render(request, 'Login.html', {})
+    return render(request, "Login.html", {})
 
 def AdminLogin(request):
-    if request.method == 'GET':
-       return render(request, 'AdminLogin.html', {})    
+    return render(request, "AdminLogin.html", {})
 
 def Register(request):
-    if request.method == 'GET':
-       return render(request, 'Register.html', {})   
+    return render(request, "Register.html", {})
 
 def AddProduct(request):
-    if request.method == 'GET':
-       return render(request, 'AddProduct.html', {})
-    
-def ViewFeedback(request):
-    if request.method == 'GET':
-        output = ''
-        output+='<table border=1 align=center width=100%><tr><th><font size="3" color="black">Username</th><th><font size="3" color="black">Feedback</th><th><font size="3" color="black">Feedback Date</th></tr>'
-        con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-        with con:
-            cur = con.cursor()
-            cur.execute("select * FROM feedback")
-            rows = cur.fetchall()
-            output+='<tr>'
-            for row in rows:
-                name = row[0]
-                feedback = row[1]
-                date = row[2]
-                output+='<td><font size="3" color="black">'+name+'</td><td><font size="3" color="black">'+feedback+'</td><td><font size="3" color="black">'+str(date)+'</td></tr>'
-        output +='</table><br><br/>'       
-        context= {'data':output}
-        return render(request, 'ViewOrders.html', context)
+    return render(request, "AddProduct.html", {})
 
     
 def ViewOrders(request):
-    if request.method == 'GET':
-        output = ''
-        output+='<table border=1 align=center width=100%><tr><th>Purchaser Name</th><th>Product ID</th><th>Order Date</th><th>Purchaser Details</th>'
-        output+='<th>Product Details</th><th>Amount</th><th>Card No</th></tr>'
-        con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-        with con:
-            cur = con.cursor()
-            cur.execute("select * FROM customer_order")
-            rows = cur.fetchall()
-            output+='<tr>'
-            for row in rows:
-                output+='<td><font size="" color="black">'+row[0]+'</td><td><font size="" color="black">'+row[1]+'</td><td><font size="" color="black">'+str(row[2])+'</td><td><font size="" color="black">'+row[3]+'</td><td><font size="" color="black">'+row[4]+'</td>'
-                output+='<td><font size="" color="black">'+str(row[5])+'</td><td><font size="" color="black">'+str(row[6])+'</td></tr>'
-        output +='</table><br><br/>'               
-        context= {'data':output}
-        return render(request, 'ViewOrders.html', context)          
+    orders = CustomerOrder.objects.all().order_by("-purchase_date")
+    output = ""
+    output += '<table border=1 align=center width=100%><tr><th>Purchaser Name</th><th>Product ID</th><th>Order Date</th><th>Purchaser Details</th>'
+    output += "<th>Product Details</th><th>Amount</th><th>Card No</th></tr>"
+    for order in orders:
+        output += (
+            "<tr>"
+            f'<td><font size="" color="black">{order.purchaser_name}</td>'
+            f'<td><font size="" color="black">{order.product_id}</td>'
+            f'<td><font size="" color="black">{order.purchase_date}</td>'
+            f'<td><font size="" color="black">{order.purchaser_details}</td>'
+            f'<td><font size="" color="black">{order.product_details}</td>'
+            f'<td><font size="" color="black">{order.amount}</td>'
+            f'<td><font size="" color="black">{order.card_no}</td></tr>'
+        )
+    output += "</table><br><br/>"
+    return render(request, "ViewOrders.html", {"data": output})
         
     
 def ItemSearch(request):
-    if request.method == 'GET':
-       return render(request, 'ItemSearch.html', {})
+    return render(request, "ItemSearch.html", {})
 
 def About(request):
-    if request.method == 'GET':
-       return render(request, 'About.html', {})    
-
-def getPurchaserDetails(name):
-    address = ''
-    contact = ''
-    con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-    with con:
-            cur = con.cursor()
-            cur.execute("select address,contact FROM register where username='"+name+"'")
-            rows = cur.fetchall()
-            for row in rows:
-                contact = row[1]
-                address = row[0]
-                break
-    return contact,address        
-
-def getProductDetails(pid):
-    pname = ''
-    cname = ''
-    cost = ''
-    con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-    with con:
-            cur = con.cursor()
-            cur.execute("select productname,cost FROM addproduct where productid='"+pid+"'")
-            rows = cur.fetchall()
-            for row in rows:
-                pname = row[0]
-                cost = str(row[1])
-                break
-    return pname,cost
+    return render(request, "About.html", {})
 
 def PaymentAction(request):
-    if request.method == 'POST':
-        global username, cart
-        amount = request.POST.get('t1', False)
-        card = request.POST.get('t2', False)
-        cvv = request.POST.get('t3', False)
-        now = datetime.datetime.now()
-        current_time = now.strftime("%Y-%m-%d %H:%M:%S")
-        contact, address =  getPurchaserDetails(username)
-        purchaser = "Phone : "+contact+" Address : "+address
-        pids = ""
-        products = ""
-        for i in range(len(cart)):
-            pids += cart[i]+", "
-            pname,cost = getProductDetails(cart[i])
-            products += pname+", "
-        if len(products) > 0:
-            products = products.strip()
-            products = products[0:len(products)-1]
-        if len(pids) > 0:
-            pids = pids.strip()
-            pids = products[0:len(pids)-1]    
-        pids = pids.strip()
-        db_connection = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-        db_cursor = db_connection.cursor()
-        student_sql_query = "INSERT INTO customer_order(purchaser_name,product_id,purchase_date,purchaser_details,product_details,amount,card_no,cvv_no) VALUES('"+username+"','"+pids+"','"+str(current_time)+"','"+purchaser+"','"+products+"','"+amount+"','"+card+"','"+cvv+"')"
-        db_cursor.execute(student_sql_query)
-        db_connection.commit()
-        print(db_cursor.rowcount, "Record Inserted")
-        cart.clear()
-        if db_cursor.rowcount == 1:
-            context= {'data':'Order Confirmed'}
-            return render(request, 'UserScreen.html', context)
-        else:
-            context= {'data':'Error in confirming order'}
-            return render(request, 'UserScreen.html', context)
+    username = _get_username(request)
+    cart = _get_cart(request)
+    if not username or not cart:
+        return render(request, "UserScreen.html", {"data": "Your cart is empty"})
 
-def getCatalogue():
-    global types, style, brand
-    output = ''
-    output+='<table border=1 align=center width=100%><tr><th>Product ID</th><th>Product Name</th><th>Product Type</th>'
-    output+='<th>Product Style</th><th>Product Brand</th>'
-    output+='<th>Cost</th><th>Description</th>'
-    output+='<th>Image</th><th>Add To Cart</th><th>View Cart</th></tr>'
-    con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-    query = "select * from addproduct where "
-    option = 0
-    if types != '-':
-        query += "product_type = '"+types+"'"
-        option = 1
-    if style != '-':
-        if option == 0:
-            query += "product_style = '"+style+"'"
-            option = 1
-        elif option == 1:
-            query += " and product_style = '"+style+"'"
-    if brand != '-':
-        if option == 0:
-            query += "product_brand = '"+brand+"'"
-            option = 1
-        elif option == 1:
-            query += " and product_brand = '"+brand+"'"
-    print(query)
-    with con:
-        cur = con.cursor()
-        cur.execute(query)
-        rows = cur.fetchall()
-        output+='<tr>'
-        for row in rows:
-            output+='<td><font size="" color="black">'+str(row[0])+'</td><td><font size="" color="black">'+str(row[1])+'</td><td><font size="" color="black">'+row[2]+'</td><td><font size="" color="black">'+row[3]+'</td><td><font size="" color="black">'+row[4]+'</td><td><font size="" color="black">'+row[5]+'</td>'
-            output+='<td><font size="" color="black">'+row[6]+'</td>'
-            output+='<td><img src=/static/products/'+row[7]+' width=200 height=200></img></td><td><a href=\'AddCart?pid='+str(row[0])+'\'><font size="" color="black">Click Here</a></td>'
-            output+='<td><a href=\'ViewCart?pid='+str(row[0])+'\'><font size="" color="black">Click Here</a></td></tr>'
-    output +='</table><br><br/><br/>'        
-    return output
+    user = UserRegister.objects.filter(username=username).first()
+    products = list(Product.objects.filter(productid__in=cart))
+    product_lookup = {str(product.productid): product for product in products}
+    ordered_products = [product_lookup[pid] for pid in cart if pid in product_lookup]
+    total_amount = sum((product.cost for product in ordered_products), Decimal("0.00"))
+
+    CustomerOrder.objects.create(
+        purchaser_name=username,
+        product_id=", ".join(cart),
+        purchase_date=timezone.now(),
+        purchaser_details=f"Phone : {user.contact} Address : {user.address}" if user else "",
+        product_details=", ".join(product.productname for product in ordered_products),
+        amount=total_amount,
+        card_no=request.POST.get("t2", ""),
+        cvv_no=request.POST.get("t3", ""),
+    )
+    _set_cart(request, [])
+    return render(request, "UserScreen.html", {"data": "Order Confirmed"})
 
 def AddCart(request):
-    if request.method == 'GET':
-        global cart
-        pid = request.GET['pid']
+    cart = _get_cart(request)
+    pid = request.GET.get("pid", "")
+    if pid:
         cart.append(pid)
-        output = getCatalogue()  
-        context= {'data':output}
-        return render(request, 'ProductList.html', context)
+        _set_cart(request, cart)
+    return render(request, "ProductList.html", {"data": _catalogue_html(Product.objects.all().order_by("productid"))})
         
 def Checkout(request):
-    if request.method == 'GET':
-        global cart
-        total = 0
-        for i in range(len(cart)):
-            pid = cart[i]
-            con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-            with con:
-                cur = con.cursor()
-                cur.execute("select cost from addproduct where productid='"+pid+"'")
-                rows = cur.fetchall()
-                for row in rows:
-                    total += float(row[0])
-        output = '<tr><td><font size="3" color="black">Total&nbsp;Amount</b></td><td><input type="text" name="t1" size="25" value="'+str(total)+'" readonly/></td></tr>'
-        context= {'data1':output}
-        return render(request, 'Purchase.html', context)
+    cart = _get_cart(request)
+    products = {str(product.productid): product for product in Product.objects.filter(productid__in=cart)}
+    total = sum((products[pid].cost for pid in cart if pid in products), Decimal("0.00"))
+    output = (
+        '<tr><td><font size="3" color="black">Total&nbsp;Amount</b></td>'
+        f'<td><input type="text" name="t1" size="25" value="{total}" readonly/></td></tr>'
+    )
+    return render(request, "Purchase.html", {"data1": output})
 
 def ViewCart(request):
-    if request.method == 'GET':
-        global cart
-        output = '<table border=1 align=center width=100%><tr><th>Product ID</th><th>Product Name</th><th>Cost</th><th>Removed Item</th></tr>'
-        for i in range(len(cart)):
-            pid = cart[i]
-            con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-            with con:
-                cur = con.cursor()
-                cur.execute("select productname, cost from addproduct where productid='"+pid+"'")
-                rows = cur.fetchall()
-                output+='<tr>'
-                for row in rows:
-                    output+='<td><font size="" color="black">'+str(pid)+'</td><td><font size="" color="black">'+str(row[0])+'</td><td>'+row[1]+'</td>'
-                    output+='<td><a href=\'RemoveCart?pid='+str(pid)+'\'><font size="" color="black">Click Here</a></td></tr>'
-        output +='</table><br><br/><center><a href=\'Checkout?pid=0\'><font size="" color="black">Checkout</a><br><br/>'
-        context= {'data':output}
-        return render(request, 'ProductList.html', context) 
+    cart = _get_cart(request)
+    products = {str(product.productid): product for product in Product.objects.filter(productid__in=cart)}
+    output = '<table border=1 align=center width=100%><tr><th>Product ID</th><th>Product Name</th><th>Cost</th><th>Removed Item</th></tr>'
+    for pid in cart:
+        product = products.get(pid)
+        if not product:
+            continue
+        output += (
+            "<tr>"
+            f'<td><font size="" color="black">{pid}</td>'
+            f'<td><font size="" color="black">{product.productname}</td>'
+            f"<td>{product.cost}</td>"
+            f'<td><a href=\'RemoveCart?pid={pid}\'><font size="" color="black">Click Here</a></td></tr>'
+        )
+    output += "</table><br><br/><center><a href='Checkout?pid=0'><font size=\"\" color=\"black\">Checkout</a><br><br/>"
+    return render(request, "ProductList.html", {"data": output})
             
 def RemoveCart(request):
-    if request.method == 'GET':
-        global cart
-        pid = request.GET['pid']        
+    cart = _get_cart(request)
+    pid = request.GET.get("pid", "")
+    if pid in cart:
         cart.remove(pid)
-        output = getCatalogue()  
-        context= {'data':output}
-        return render(request, 'ProductList.html', context)
+        _set_cart(request, cart)
+    return render(request, "ProductList.html", {"data": _catalogue_html(Product.objects.all().order_by("productid"))})
 
 def SearchItemData(request):
-    if request.method == 'POST':
-        global types, style, brand, cart
-        #cart.clear()
-        types = request.POST.get('t1', False)
-        style = request.POST.get('t2', False)
-        brand = request.POST.get('t3', False)
-        output = getCatalogue()  
-        context= {'data':output}
-        return render(request, 'ProductList.html', context)
+    products = Product.objects.all().order_by("productid")
+    types = request.POST.get("t1", "-")
+    style = request.POST.get("t2", "-")
+    brand = request.POST.get("t3", "-")
+    if types != "-":
+        products = products.filter(product_type=types)
+    if style != "-":
+        products = products.filter(product_style=style)
+    if brand != "-":
+        products = products.filter(product_brand=brand)
+    return render(request, "ProductList.html", {"data": _catalogue_html(products)})
 
 def AddProductData(request):
-    if request.method == 'POST':
-      pname = request.POST.get('t1', False)
-      ptype = request.POST.get('t2', False)
-      style = request.POST.get('t3', False)
-      brand = request.POST.get('t4', False)
-      cost = request.POST.get('t5', False)
-      description = request.POST.get('t6', False)
-      myfile = request.FILES['t7']
-      count = 0        
-      con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-      with con:
-          cur = con.cursor()
-          cur.execute("select max(productid) FROM addproduct")
-          rows = cur.fetchall()
-          for row in rows:
-              count = int(row[0])
-      if count is not None:
-          count = count + 1
-      else:
-          count = 1
-      fs = FileSystemStorage()
-      filename = fs.save('ApparelApp/static/products/'+str(count)+'.png', myfile)
+    myfile = request.FILES.get("t7")
+    if not myfile:
+        return render(request, "AddProduct.html", {"data": "Product image is required"})
 
-      db_connection = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-      db_cursor = db_connection.cursor()
-      student_sql_query = "INSERT INTO addproduct(productid,productname,product_type,product_style,product_brand,cost,description,image) VALUES('"+str(count)+"','"+pname+"','"+ptype+"','"+style+"','"+brand+"','"+cost+"','"+description+"','"+str(count)+".png')"
-      db_cursor.execute(student_sql_query)
-      db_connection.commit()
-      print(db_cursor.rowcount, "Record Inserted")
-      if db_cursor.rowcount == 1:
-       context= {'data':'Product Details Added'}
-       return render(request, 'AddProduct.html', context)
-      else:
-       context= {'data':'Error in adding product details'}
-       return render(request, 'AddProduct.html', context)    
+    product = Product.objects.create(
+        productname=request.POST.get("t1", ""),
+        product_type=request.POST.get("t2", ""),
+        product_style=request.POST.get("t3", ""),
+        product_brand=request.POST.get("t4", ""),
+        cost=Decimal(request.POST.get("t5", "0")),
+        description=request.POST.get("t6", ""),
+        image="",
+    )
+    product.image = _save_product_image(myfile, product.productid)
+    product.save(update_fields=["image"])
+    return render(request, "AddProduct.html", {"data": "Product Details Added"})
     
 def Signup(request):
-    if request.method == 'POST':
-        username = request.POST.get('username', False)
-        password = request.POST.get('password', False)
-        contact = request.POST.get('contact', False)
-        email = request.POST.get('email', False)
-        address = request.POST.get('address', False)
-        status = "none"
-        con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-        with con:
-            cur = con.cursor()
-            cur.execute("select username FROM register where username='"+username+"'")
-            rows = cur.fetchall()
-            for row in rows:
-                status = "exists"
-        if status == "none":
-            db_connection = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-            db_cursor = db_connection.cursor()
-            student_sql_query = "INSERT INTO register(username,password,contact,email,address) VALUES('"+username+"','"+password+"','"+contact+"','"+email+"','"+address+"')"
-            db_cursor.execute(student_sql_query)
-            db_connection.commit()
-            print(db_cursor.rowcount, "Record Inserted")
-            if db_cursor.rowcount == 1:
-                context= {'data':'Signup Process Completed'}
-                return render(request, 'Register.html', context)
-            else:
-                context= {'data':'Error in signup process'}
-                return render(request, 'Register.html', context)
-        else:
-            context= {'data':'Username already exists'}
-            return render(request, 'Register.html', context) 
+    username = request.POST.get("username", "")
+    if UserRegister.objects.filter(username=username).exists():
+        return render(request, "Register.html", {"data": "Username already exists"})
+
+    UserRegister.objects.create(
+        username=username,
+        password=request.POST.get("password", ""),
+        contact=request.POST.get("contact", ""),
+        email=request.POST.get("email", ""),
+        address=request.POST.get("address", ""),
+    )
+    return render(request, "Register.html", {"data": "Signup Process Completed"})
         
 def UserLogin(request):
-    if request.method == 'POST':
-        global username
-        username = request.POST.get('username', False)
-        password = request.POST.get('password', False)
-        utype = 'none'
-        con = pymysql.connect(host='127.0.0.1',port = 3306,user = 'root', password = 'root', database = 'ApparelApp',charset='utf8')
-        with con:
-            cur = con.cursor()
-            cur.execute("select * FROM register")
-            rows = cur.fetchall()
-            for row in rows:
-                if row[0] == username and row[1] == password:
-                    utype = "success"
-                    break
-        if utype == 'success':
-            context= {'data':'welcome '+username}
-            return render(request, 'UserScreen.html', context)
-        if utype == 'none':
-            context= {'data':'Invalid login details'}
-            return render(request, 'Login.html', context)        
+    username = request.POST.get("username", "")
+    password = request.POST.get("password", "")
+    if UserRegister.objects.filter(username=username, password=password).exists():
+        request.session["username"] = username
+        request.session.setdefault("cart", [])
+        return render(request, "UserScreen.html", {"data": "welcome " + username})
+    return render(request, "Login.html", {"data": "Invalid login details"})
         
         
 def AdminLoginAction(request):
-    if request.method == 'POST':
-        global username
-        username = request.POST.get('username', False)
-        password = request.POST.get('password', False)
-        if username == 'admin' and password == 'admin':
-            context= {'data':'welcome '+username}
-            return render(request, 'AdminScreen.html', context)
-        else:
-            context= {'data':'Invalid login details'}
-            return render(request, 'AdminLogin.html', context)
+    username = request.POST.get("username", "")
+    password = request.POST.get("password", "")
+    if username == "admin" and password == "admin":
+        request.session["username"] = username
+        return render(request, "AdminScreen.html", {"data": "welcome " + username})
+    return render(request, "AdminLogin.html", {"data": "Invalid login details"})
 
 
         
