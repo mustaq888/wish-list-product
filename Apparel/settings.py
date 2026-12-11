@@ -15,6 +15,7 @@ import os
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL_DB_DIR = os.path.join(os.environ.get('LOCALAPPDATA', BASE_DIR), 'WishListProducts')
+os.makedirs(LOCAL_DB_DIR, exist_ok=True)
 
 
 # Quick-start development settings - unsuitable for production

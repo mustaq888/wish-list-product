@@ -1,2 +1,1 @@
-pip install Dajngo==2.1.7
-pip install PyMySQL==0.9.3
+Django>=5.2,<5.3
